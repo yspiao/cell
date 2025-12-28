@@ -1,0 +1,1240 @@
+<!doctype html>
+<html lang="zh">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+  <meta name="theme-color" content="#050607" />
+  <title>PRISM / NOISE · PWA Sample (v3)</title>
+  <link rel="manifest" href="manifest.json" />
+  <style>
+    :root{
+      --bg:#050607; --panel:#0b0d10; --ink:#d7dbe0; --muted:#8f99a6; --line:#2a2f36; --accent:#2b5b8f;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+    }
+    html,body{height:100%; margin:0; background:var(--bg); color:var(--ink); font-family:var(--mono); overflow:hidden;}
+    canvas{position:fixed; inset:0; width:100%; height:100%; display:block;}
+    .ui{
+      position:fixed; left:12px; top:12px;
+      background:rgba(11,13,16,0.78);
+      border:1px solid var(--line);
+      border-radius:12px;
+      padding:10px 10px 12px;
+      backdrop-filter: blur(8px);
+      max-width:min(520px, calc(100vw - 24px));
+      box-shadow: 0 12px 40px rgba(0,0,0,0.35);
+    }
+    .row{display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:6px 0;}
+    .title{font-size:12px; color:var(--muted); letter-spacing:0.6px;}
+    .tag{display:inline-flex; align-items:center; gap:8px; padding:4px 10px; border:1px solid var(--line); border-radius:999px; color:var(--muted); font-size:12px;}
+    button, select, input[type="range"]{
+      background:#070a0e; color:var(--ink); border:1px solid var(--line);
+      border-radius:10px; padding:8px 10px; font-family:var(--mono); font-size:12px;
+    }
+    button{cursor:pointer;}
+    button:hover{border-color:var(--accent);}
+
+    button:disabled, select:disabled, input:disabled{opacity:0.55; cursor:not-allowed;}
+    input[type="range"]{padding:0; height:32px; width:200px;}
+    .kv{display:grid; grid-template-columns: 130px 1fr; gap:10px; align-items:center; margin-top:4px;}
+    .kv label{font-size:12px; color:var(--muted);}
+    .small{font-size:12px; color:var(--muted); line-height:1.35;}
+    .meter{height:8px; background:#06080b; border:1px solid var(--line); border-radius:999px; overflow:hidden;}
+    .meter > div{height:100%; width:0%; background:rgba(215,219,224,0.55);}
+    .right{margin-left:auto;}
+    .hide{display:none;}
+    .hint{margin-top:8px; padding-top:8px; border-top:1px dashed rgba(215,219,224,0.18);}
+    .err{color:#c96a6a}
+    .ok{color:#9bbf9b}
+    .warn{color:#c9b36a}
+    .two{display:grid; grid-template-columns: 1fr 1fr; gap:8px;}
+    @media (max-width:560px){ .two{grid-template-columns:1fr;} }
+  </style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+
+<div class="ui" id="ui">
+  <div class="row">
+    <span class="tag">PRISM / NOISE · PWA SAMPLE (v6)</span>
+    <span class="right title" id="status">idle</span>
+  </div>
+
+  <div class="row">
+    <select id="source">
+      <option value="mic">MIC</option>
+      <option value="file">FILE</option>
+    </select>
+    <button id="btnActivate">Activate Source</button>
+    <button id="btnLoad" class="hide">Load File</button>
+    <input id="file" type="file" accept="audio/*" class="hide"/>
+    <button id="btnStopSrc" title="Stop file/mic">Stop</button>
+    <button id="btnFS">Fullscreen</button>
+    <button id="btnMode" title="Toggle Visual Mode">Mode: Prism</button>
+    <button id="btnHideUI" title="Hide control panel">Hide UI</button>
+  </div>
+
+  <div class="row hide" id="transport" style="align-items:center;">
+    <button id="btnPlay" disabled>Play</button>
+    <input id="seek" type="range" min="0" max="1000" step="1" value="0" style="width:min(360px, 78vw);" disabled />
+    <span class="title" id="timeLabel">00:00 / 00:00</span>
+    <label class="title" style="display:inline-flex; align-items:center; gap:6px; border:1px solid var(--line); padding:6px 10px; border-radius:999px;">
+      <input id="loop" type="checkbox" style="width:14px; height:14px; margin:0;" />
+      LOOP
+    </label>
+  </div>
+
+
+  <div class=\"row\">
+    <div style=\"flex:1\">
+      <div class="title">Gate (silence = freeze)</div>
+      <div class="meter"><div id="mGate"></div></div>
+    </div>
+    <div style="flex:1">
+      <div class="title">Energy (RMS)</div>
+      <div class="meter"><div id="mRms"></div></div>
+    </div>
+  </div>
+
+  <div class="two">
+    <div class="kv"><label>MIC GAIN</label><input id="micGain" type="range" min="0" max="4" step="0.01" value="1.8"></div>
+    <div class="kv"><label>GATE SENS</label><input id="gateSens" type="range" min="0.2" max="2.0" step="0.01" value="1.0"></div>
+  </div>
+
+  <div class="kv"><label>INTENSITY</label><input id="intensity" type="range" min="0" max="1" step="0.01" value="0.85"></div>
+  <div class="kv"><label>DISPERSION</label><input id="dispersion" type="range" min="0" max="1" step="0.01" value="0.75"></div>
+  <div class="kv"><label>NOISE</label><input id="noise" type="range" min="0" max="1" step="0.01" value="0.75"></div>
+  <div class="kv"><label>FEEDBACK</label><input id="feedback" type="range" min="0" max="1" step="0.01" value="0.58"></div>
+  <div class="kv"><label>GLITCH</label><input id="glitch" type="range" min="0" max="1" step="0.01" value="0.60"></div>
+
+  <div class="kv">
+    <label>QUALITY</label>
+    <select id="quality">
+      <option value="low">LOW</option>
+      <option value="med" selected>MED</option>
+      <option value="high">HIGH</option>
+    </select>
+  </div>
+
+  <div class="hint small" id="hint">
+    <span class="warn">Important:</span> MIC requires a <span class="mono">secure context</span> (HTTPS or <span class="mono">http://localhost</span>). Do not open via <span class="mono">file://</span> or LAN IP.
+    <br/>If you previously installed this PWA, you may need to <span class="mono">unregister old service worker</span> (DevTools → Application → Service Workers).
+  </div>
+</div>
+
+<button id="btnShowUI" class="hide" style="
+  position:fixed; left:12px; top:12px; z-index:50;
+  background:rgba(11,13,16,0.78); color:var(--ink);
+  border:1px solid var(--line); border-radius:999px;
+  padding:8px 12px; font-family:var(--mono); font-size:12px;
+  backdrop-filter: blur(8px);
+">Show UI</button>
+
+
+<script type="module">
+/* ===============================
+   PWA registration
+================================ */
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", async () => {
+    try { await navigator.serviceWorker.register("./sw.js"); } catch (e) {}
+  });
+}
+
+/* ===============================
+   Audio: semantic signals (robust init)
+================================ */
+class AudioSignals {
+  constructor(){
+    this.ctx = null;
+    this.lastFile = null;
+    this._fileWasPaused = false;
+    this.an = null;
+    this.out = null;
+    this.src = null;
+    this.stream = null;
+    this.mediaEl = null;
+    this.mediaUrl = null;
+
+    this.micGainNode = null;
+
+    this.prevSpec = null;
+
+    this.rms = 0;
+    this.gate = 0;
+    this.gateState = false;
+    this.onset = 0;
+    this.low = 0; this.mid = 0; this.high = 0;
+
+    this._lastT = 0;
+    this.mode = "none"; // mic | file | none
+  }
+
+  async ensure(){
+    if (this.ctx) return;
+    this.ctx = new (window.AudioContext || window.webkitAudioContext)({latencyHint:"interactive"});
+    this.an = this.ctx.createAnalyser();
+    this.an.fftSize = 2048;
+    this.an.smoothingTimeConstant = 0.65;
+
+    this.out = this.ctx.createGain();
+    this.out.gain.value = 1.0;
+    this.an.connect(this.out);
+    this.out.connect(this.ctx.destination);
+
+    this.prevSpec = new Float32Array(this.an.frequencyBinCount);
+  }
+
+  async resume(){
+    await this.ensure();
+    if (this.ctx.state !== "running") await this.ctx.resume();
+  }
+
+  async stopAll(){
+    // stop file element
+    if (this.mediaEl){
+      try{ this.mediaEl.pause(); }catch{}
+      try{ this.mediaEl.currentTime = 0; }catch{}
+      try{ this.mediaEl.src = ""; }catch{}
+      try{ this.mediaEl.load(); }catch{}
+      this.mediaEl = null;
+    }
+    if (this.mediaUrl){
+      try{ URL.revokeObjectURL(this.mediaUrl); }catch{}
+      this.mediaUrl = null;
+    }
+    // stop mic tracks
+    if (this.stream){
+      try{ this.stream.getTracks().forEach(t=>t.stop()); }catch{}
+      this.stream = null;
+    }
+    // disconnect nodes
+    if (this.src){
+      try{ this.src.disconnect(); }catch{}
+      this.src = null;
+    }
+    if (this.micGainNode){
+      try{ this.micGainNode.disconnect(); }catch{}
+      this.micGainNode = null;
+    }
+    this.mode = "none";
+    // reset signals quickly
+    this.rms *= 0.2;
+    this.gate = 0;
+    this.gateState = false;
+    this.onset = 0;
+    this.low = this.mid = this.high = 0;
+  }
+
+  async useMic(micGain=1.8){
+    await this.resume();
+    await this.stopAll();
+
+    // monitoring OFF to avoid feedback
+    this.out.gain.value = 0.0;
+
+    this.stream = await navigator.mediaDevices.getUserMedia({
+      audio:{echoCancellation:false, noiseSuppression:false, autoGainControl:false}
+    });
+    const mic = this.ctx.createMediaStreamSource(this.stream);
+
+    this.micGainNode = this.ctx.createGain();
+    this.micGainNode.gain.value = micGain;
+
+    mic.connect(this.micGainNode);
+    this.micGainNode.connect(this.an);
+
+    this.mode = "mic";
+  }
+
+  async useFile(file){
+    await this.resume();
+    // persist last chosen file so we can resume after switching sources
+    this.lastFile = file;
+
+    // capture whether file was paused before switching away
+    const wasPaused = this.mediaEl ? this.mediaEl.paused : false;
+
+    await this.stopAll();
+
+    // monitoring ON for file playback
+    this.out.gain.value = 1.0;
+
+    this.mediaUrl = URL.createObjectURL(file);
+    const el = new Audio();
+    el.src = this.mediaUrl;
+    el.loop = false; // controlled by UI
+    el.crossOrigin = "anonymous";
+    el.playsInline = true;
+    el.preload = "auto";
+    el.addEventListener("ended", () => { this._fileWasPaused = true; });
+
+    const node = this.ctx.createMediaElementSource(el);
+    node.connect(this.an);
+    this.src = node;
+    this.mediaEl = el;
+
+    // If the user previously paused, keep paused; otherwise autoplay.
+    this._fileWasPaused = wasPaused;
+
+    // play must be triggered within a user gesture path (file picker/Play/Activate)
+    if (!this._fileWasPaused){
+      await el.play();
+    }
+
+    this.mode = "file";
+  }
+
+  setMicGain(v){
+    if (this.micGainNode) this.micGainNode.gain.value = v;
+  }
+
+  hasFile(){
+    return !!this.lastFile;
+  }
+
+  isFileReady(){
+    return !!this.mediaEl;
+  }
+
+  isPlaying(){
+    return !!(this.mediaEl && !this.mediaEl.paused && !this.mediaEl.ended);
+  }
+
+  duration(){
+    return this.mediaEl && isFinite(this.mediaEl.duration) ? this.mediaEl.duration : 0;
+  }
+
+  currentTime(){
+    return this.mediaEl && isFinite(this.mediaEl.currentTime) ? this.mediaEl.currentTime : 0;
+  }
+
+  setLoop(v){
+    if (this.mediaEl) this.mediaEl.loop = !!v;
+  }
+
+  async play(){
+    if (!this.ctx) return;
+    await this.resume();
+    if (!this.mediaEl){
+      if (this.lastFile){
+        // recreate the media element + source node
+        await this.useFile(this.lastFile);
+      } else {
+        return;
+      }
+    }
+    this._fileWasPaused = false;
+    await this.mediaEl.play();
+  }
+
+  pause(){
+    if (this.mediaEl){
+      this.mediaEl.pause();
+      this._fileWasPaused = true;
+    }
+  }
+
+  async togglePlay(){
+    if (!this.mediaEl){
+      await this.play();
+      return;
+    }
+    if (this.mediaEl.paused || this.mediaEl.ended){
+      await this.play();
+    } else {
+      this.pause();
+    }
+  }
+
+  seekTo(seconds){
+    if (!this.mediaEl || !isFinite(this.mediaEl.duration) || this.mediaEl.duration <= 0) return;
+    this.mediaEl.currentTime = Math.max(0, Math.min(this.mediaEl.duration, seconds));
+  }
+
+  update(gateSens=1.0){
+    if (!this.ctx || !this.an) return;
+
+    const now = this.ctx.currentTime;
+    const dt = Math.max(1/240, Math.min(1/15, now - (this._lastT || now)));
+    this._lastT = now;
+
+    const td = new Float32Array(this.an.fftSize);
+    this.an.getFloatTimeDomainData(td);
+    let sum = 0;
+    for (let i=0; i<td.length; i++){ const v = td[i]; sum += v*v; }
+    const rms = Math.sqrt(sum / td.length);
+    this.rms = this.rms + (rms - this.rms) * (1 - Math.exp(-dt*18));
+
+    // Gate sensitivity scales thresholds (lower sens -> less sensitive)
+    const s = Math.max(0.2, Math.min(2.0, gateSens));
+    const onThr = 0.030 / s;
+    const offThr = 0.015 / s;
+
+    if (!this.gateState && this.rms > onThr) this.gateState = true;
+    if (this.gateState && this.rms < offThr) this.gateState = false;
+    const targetGate = this.gateState ? 1 : 0;
+    const rate = this.gateState ? 14 : 6;
+    this.gate = this.gate + (targetGate - this.gate) * (1 - Math.exp(-dt*rate));
+
+    const fd = new Uint8Array(this.an.frequencyBinCount);
+    this.an.getByteFrequencyData(fd);
+
+    const n = fd.length;
+    const band = (a,b) => {
+      a = Math.max(0, Math.min(n-1, a));
+      b = Math.max(0, Math.min(n, b));
+      let s=0, c=0;
+      for (let i=a;i<b;i++){ s += fd[i]; c++; }
+      return c ? (s/c)/255 : 0;
+    };
+    this.low  = this.low  + (band(0, 36)   - this.low)  * (1 - Math.exp(-dt*10));
+    this.mid  = this.mid  + (band(36, 120) - this.mid)  * (1 - Math.exp(-dt*10));
+    this.high = this.high + (band(120, 300)- this.high) * (1 - Math.exp(-dt*10));
+
+    let flux = 0;
+    for (let i=0; i<fd.length; i++){
+      const v = fd[i]/255;
+      const d = v - this.prevSpec[i];
+      if (d > 0) flux += d;
+      this.prevSpec[i] = v;
+    }
+    flux = Math.min(1, flux / 22);
+    const decay = Math.exp(-dt*14);
+    this.onset = Math.max(flux, this.onset * decay);
+  }
+}
+
+/* ===============================
+   WebGL2 render
+================================ */
+function createGL(canvas){
+  const gl = canvas.getContext("webgl2", {alpha:false, antialias:false, depth:false, stencil:false, premultipliedAlpha:false, preserveDrawingBuffer:false});
+  if (!gl) throw new Error("WebGL2 not available");
+  return gl;
+}
+function compile(gl, type, src){
+  const sh = gl.createShader(type);
+  gl.shaderSource(sh, src);
+  gl.compileShader(sh);
+  if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)){
+    const log = gl.getShaderInfoLog(sh);
+    gl.deleteShader(sh);
+    throw new Error(log);
+  }
+  return sh;
+}
+function link(gl, vsSrc, fsSrc){
+  const p = gl.createProgram();
+  gl.attachShader(p, compile(gl, gl.VERTEX_SHADER, vsSrc));
+  gl.attachShader(p, compile(gl, gl.FRAGMENT_SHADER, fsSrc));
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)){
+    const log = gl.getProgramInfoLog(p);
+    gl.deleteProgram(p);
+    throw new Error(log);
+  }
+  return p;
+}
+function tex(gl, w, h){
+  const t = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  gl.bindTexture(gl.TEXTURE_2D, null);
+  return t;
+}
+function fbo(gl, tex){
+  const f = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  return f;
+}
+
+const VS = `#version 300 es
+precision highp float;
+const vec2 pos[3] = vec2[3]( vec2(-1.0,-1.0), vec2(3.0,-1.0), vec2(-1.0,3.0) );
+out vec2 vUv;
+void main(){ vec2 p = pos[gl_VertexID]; vUv=(p+1.0)*0.5; gl_Position=vec4(p,0.0,1.0); }`;
+
+const FS = `#version 300 es
+precision highp float;
+in vec2 vUv; out vec4 o;
+
+uniform vec2 uRes; uniform float uTime; uniform sampler2D uBack;
+uniform vec4 uAudio; uniform float uOnset; uniform float uGate;
+uniform vec4 uParams; uniform float uGlitch;
+uniform float uMode;
+
+// =====================
+// Hash / Noise
+// =====================
+float hash11(float p){ p=fract(p*0.1031); p*=p+33.33; p*=p+p; return fract(p); }
+float hash21(vec2 p){
+  vec3 p3=fract(vec3(p.xyx)*0.1031);
+  p3+=dot(p3,p3.yzx+33.33);
+  return fract((p3.x+p3.y)*p3.z);
+}
+vec2 hash22(vec2 p){ float n=hash21(p); return vec2(n, hash11(n+0.37)); }
+
+float noise2(vec2 p){
+  vec2 i=floor(p), f=fract(p);
+  float a=hash21(i), b=hash21(i+vec2(1,0)), c=hash21(i+vec2(0,1)), d=hash21(i+vec2(1,1));
+  vec2 u=f*f*(3.0-2.0*f);
+  return mix(a,b,u.x)+(c-a)*u.y*(1.0-u.x)+(d-b)*u.x*u.y;
+}
+float fbm(vec2 p){
+  float v=0.0, a=0.5;
+  for(int i=0;i<5;i++){ v+=a*noise2(p); p=mat2(1.6,1.2,-1.2,1.6)*p; a*=0.5; }
+  return v;
+}
+
+// approximate gradient of fbm for a "normal"
+vec2 fbmGrad(vec2 p){
+  float e = 0.0025;
+  float c = fbm(p);
+  float cx = fbm(p + vec2(e,0.0));
+  float cy = fbm(p + vec2(0.0,e));
+  return vec2(cx-c, cy-c) / e;
+}
+
+// =====================
+// Voronoi facets (shards)
+// =====================
+float vorEdge(vec2 p, out vec2 cellPos){
+  vec2 g=floor(p), f=fract(p);
+  float md=1e9; vec2 mr=vec2(0.0);
+  for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++){
+    vec2 o=vec2(float(x),float(y));
+    vec2 r=o+hash22(g+o)-f;
+    float d=dot(r,r);
+    if(d<md){ md=d; mr=r; }
+  }
+  float md2=1e9;
+  for(int y=-2;y<=2;y++) for(int x=-2;x<=2;x++){
+    vec2 o=vec2(float(x),float(y));
+    vec2 r=o+hash22(g+o)-f;
+    float d=dot(r,r);
+    if(d>md+1e-4){ md2=min(md2,d); }
+  }
+  cellPos=mr;
+  return (sqrt(md2)-sqrt(md));
+}
+
+// =====================
+// Prism sampling (multi-tap refraction + dispersion)
+// =====================
+vec3 sampleBack(vec2 uv){
+  return texture(uBack, uv).rgb;
+}
+
+vec3 prismSample(vec2 uv, vec2 refr, float disp, float t){
+  // multi-tap along refraction vector to mimic IOR thickness
+  vec2 dir = normalize(refr + 1e-6);
+  float thick = 0.35 + 1.25*disp;
+
+  vec3 acc = vec3(0.0);
+  // 4 taps (fixed loop)
+  for(int i=0;i<4;i++){
+    float fi = float(i);
+    float k = (fi/3.0 - 0.5) * thick;
+    vec2 uvk = uv + refr * k;
+
+    // wavelength offsets: stronger separation (more prism)
+    vec2 off = dir * (0.002 + 0.010*disp) * (0.35 + 0.65*abs(k));
+    float r = texture(uBack, uvk + off).r;
+    float g = texture(uBack, uvk).g;
+    float b = texture(uBack, uvk - off).b;
+
+    acc += vec3(r,g,b);
+  }
+  acc *= 0.25;
+
+  // subtle spectral tilt using time (gives "glass breathing")
+  float w = 0.35 + 0.65*sin(t*0.6 + uv.x*2.0);
+  acc = mix(acc, acc.bgr, 0.06*disp*w);
+  return acc;
+}
+
+// =====================
+// Cheap bloom from back-buffer neighborhood
+// =====================
+vec3 bloom9(vec2 uv, float radius){
+  vec2 px = radius / uRes;
+  vec3 s = vec3(0.0);
+  s += sampleBack(uv + px*vec2(-1.0,-1.0));
+  s += sampleBack(uv + px*vec2( 0.0,-1.0));
+  s += sampleBack(uv + px*vec2( 1.0,-1.0));
+  s += sampleBack(uv + px*vec2(-1.0, 0.0));
+  s += sampleBack(uv);
+  s += sampleBack(uv + px*vec2( 1.0, 0.0));
+  s += sampleBack(uv + px*vec2(-1.0, 1.0));
+  s += sampleBack(uv + px*vec2( 0.0, 1.0));
+  s += sampleBack(uv + px*vec2( 1.0, 1.0));
+  return s / 9.0;
+}
+
+
+// =====================
+// Frosted glass diffusion (stochastic blur + micro-surface)
+// =====================
+vec3 frostedDiffuse(vec2 uv, float rough, float t){
+  // rough in [0..1]
+  float radPx = mix(0.6, 4.2, rough);
+  vec2 rad = radPx / uRes;
+  vec3 acc = vec3(0.0);
+  // 8 taps
+  for (int i=0;i<8;i++){
+    float fi = float(i);
+    vec2 h = hash22(uv*uRes*0.75 + vec2(fi*37.7, fi*11.3) + t*12.0) - 0.5;
+    // slightly anisotropic scratch direction
+    float ang = (hash11(fi*9.1 + floor(t*2.0)) - 0.5) * 1.4;
+    vec2 dir = vec2(cos(ang), sin(ang));
+    vec2 o = (h.x*dir + h.y*vec2(-dir.y, dir.x)) * rad;
+    acc += sampleBack(uv + o);
+  }
+  acc *= 0.125;
+  // micro-grain (frost)
+  float g = noise2(uv*uRes*0.18 + vec2(t*2.0, -t*1.7));
+  g = (g - 0.5) * (0.05 + 0.10*rough);
+  return max(acc + g, vec3(0.0));
+}
+
+// =====================
+// Prismatic caustics + rays
+// =====================
+vec3 caustics(vec2 p, float disp, float rms, float t){
+  // high-frequency warped stripes -> caustics
+  vec2 q = p*3.2 + vec2(0.0, t*0.25);
+  q += (fbm(p*2.0 + t*0.15) - 0.5) * (0.8 + 1.2*disp);
+  float a = sin(q.x*8.0 + q.y*6.0);
+  float b = sin(q.x*11.0 - q.y*9.0 + 1.7);
+  float c = sin((q.x+q.y)*14.0 - 0.8);
+  float stripes = (a + b + c) / 3.0;
+  stripes = 0.5 + 0.5*stripes;
+  stripes = pow(stripes, 6.0 + 10.0*disp); // tight highlights
+
+  // spectral tint across screen
+  float h = clamp(0.5 + 0.5*(p.x*0.9 + p.y*0.2), 0.0, 1.0);
+  vec3 cold = vec3(0.30,0.60,1.20);
+  vec3 warm = vec3(1.25,0.45,0.75);
+  vec3 tint = mix(cold, warm, h);
+
+  float amp = (0.08 + 0.22*disp) * (0.4 + 1.4*rms);
+  return tint * stripes * amp;
+}
+
+vec3 godRays(vec2 p, float disp, float trig, float t){
+  // radial rays: angle noise + dispersion
+  float r = length(p);
+  float ang = atan(p.y, p.x);
+  float n = fbm(vec2(ang*2.0, t*0.12));
+  float rays = sin(ang*18.0 + n*6.0);
+  rays = 0.5 + 0.5*rays;
+  rays = pow(rays, 5.0 + 10.0*disp);
+  float fall = smoothstep(1.1, 0.05, r);
+  float amp = (0.03 + 0.12*disp) * (0.2 + 1.2*trig);
+  vec3 col = mix(vec3(0.2,0.45,1.0), vec3(1.0,0.35,0.75), 0.5 + 0.5*sin(t*0.2));
+  return col * rays * fall * amp;
+}
+
+void main(){
+  vec2 uv=vUv;
+  vec2 p=(uv-0.5); p.x*=uRes.x/uRes.y;
+
+  float rms=uAudio.x, low=uAudio.y, mid=uAudio.z, high=uAudio.w;
+  float intensity=uParams.x, dispersion=uParams.y, noisiness=uParams.z, feedback=uParams.w;
+
+  // time scale (freeze handled in JS by not advancing time)
+  float spd=mix(0.12, 1.25, clamp(low*1.2 + rms*0.9, 0.0, 1.0));
+  float t=uTime*spd;
+
+  float gtrig=clamp(uOnset*(0.35+0.9*uGlitch),0.0,1.0);
+  float gmask=smoothstep(0.15,0.8,gtrig);
+
+  // base domain warp
+  vec2 warp=vec2(
+    fbm(p*2.3+vec2(0.0,t*0.35)),
+    fbm(p*2.3+vec2(13.1,t*0.35))
+  );
+  warp=(warp-0.5)*(0.26+0.72*noisiness+0.35*mid);
+
+  // prism "normal" from fbm gradient (adds optical depth)
+  vec2 ng = fbmGrad(p*2.2 + warp*1.8 + vec2(0.0, t*0.10));
+  vec2 nrm = (ng - 0.5) * (0.003 + 0.020*dispersion + 0.012*high);
+
+  // facets / shards
+  vec2 cellPos;
+  float e=vorEdge((p+warp)*5.5+vec2(t*0.12,-t*0.08), cellPos);
+  float edge=1.0-smoothstep(0.014,0.090,e);
+  float body=pow(smoothstep(0.66,0.0,length(cellPos)),1.35);
+
+  vec2 refr=normalize(cellPos+1e-3)*(0.006+0.05*dispersion+0.03*high);
+  refr += warp*(0.30+0.65*dispersion);
+  refr += nrm * (1.0 + 0.8*dispersion);
+
+  // glitch scan offsets (data-bend feel)
+  float line=hash11(floor(uv.y*uRes.y*0.25)+floor(t*20.0));
+  float hshift=(line-0.5)*(0.045*gmask)*smoothstep(0.25,1.0,line);
+  // occasional vertical tear
+  float tear = step(0.996 - 0.10*gmask, hash21(vec2(floor(t*12.0), floor(uv.x*16.0))));
+  float vshift = (tear*(hash11(floor(t*60.0))-0.5)) * 0.03 * gmask;
+
+  vec2 guv=uv+vec2(hshift, vshift);
+
+  float px=mix(1.0,3.0,gmask);
+  vec2 pix=floor(guv*uRes/px)*px/uRes;
+
+  vec3 back=sampleBack(pix);
+
+  // Prism body: multi-tap dispersion sample
+  vec3 pr = prismSample(pix, refr, dispersion, t);
+
+  // spectral tint by high vs low
+  float tint=clamp((high-low)*0.75+0.5,0.0,1.0);
+  vec3 tintCol=mix(vec3(0.30,0.62,1.25), vec3(1.30,0.42,0.78), tint);
+
+  // edge highlights
+  float glow=(edge*(0.95+2.2*rms)+gmask*0.30)*(0.6+0.65*intensity);
+  vec3 hl=tintCol*glow;
+
+  // facet sparkles (prism glints)
+  float spk = pow(max(0.0, edge - 0.15), 2.0) * (0.25 + 1.5*high);
+  spk *= (0.5 + 0.5*sin(t*12.0 + hash21(floor(p*60.0))*6.28));
+  vec3 spark = tintCol * spk * (0.25 + 0.85*dispersion);
+
+  // stronger grain + scanlines
+  float grain=hash21(uv*uRes+vec2(t*170.0,-t*120.0));
+  grain=(grain-0.5)*(0.10+0.33*noisiness);
+
+  float sl=(0.5+0.5*sin(uv.y*uRes.y*0.95+t*2.2));
+  sl=mix(1.0,0.78,(0.34+0.70*noisiness)*(0.35+0.65*sl));
+
+  // Compose base: more prism dominance
+  vec3 col = mix(back, pr, 0.38 + 0.52*body + 0.10*dispersion);
+  col += hl;
+  col += spark;
+
+  // Caustics + Rays (new prism effects)
+  col += caustics(p + warp*0.3, dispersion, rms, t);
+  col += godRays(p, dispersion, gtrig, t);
+
+  // salt & pepper + occasional dropouts
+  float sp=step(0.995-0.20*noisiness, hash21(uv*uRes*0.6 + t*7.0));
+  col += (sp*0.10)*vec3(1.0);
+  float drop = step(0.997 - 0.22*gmask, hash21(vec2(floor(uv.y*uRes.y*0.35), floor(t*40.0))));
+  col *= mix(1.0, 0.0, drop*0.40);
+
+  // bloom from back buffer neighborhood (accentuates prism light)
+  float bRad = mix(0.8, 2.4, dispersion);
+  vec3 b = bloom9(pix, bRad);
+  vec3 bBright = max(b - vec3(0.35), vec3(0.0));
+  col += bBright * (0.10 + 0.35*dispersion) * (0.35 + 0.85*rms);
+
+  // mild chromatic aberration (post)
+  float ca=(0.001+0.0075*dispersion)*(0.25+0.75*rms);
+  vec2 dir=normalize(p+1e-6);
+  float rr=texture(uBack, pix+dir*ca).r;
+  float bb=texture(uBack, pix-dir*ca).b;
+  col.r=mix(col.r, rr, 0.28);
+  col.b=mix(col.b, bb, 0.28);
+
+  col += grain;
+  col *= sl;
+
+  // Optional secondary mode: frosted prism (matte glass diffusion)
+  if (uMode > 0.5){
+    float rough = clamp(0.35 + 0.55*noisiness + 0.55*dispersion + 0.20*mid, 0.0, 1.0);
+    vec3 diff = frostedDiffuse(pix, rough, t);
+    // keep prismatic color but soften edges into diffusion
+    vec3 softened = mix(col, diff, 0.55 + 0.25*rough);
+    // subtle “etched” contrast
+    float etch = fbm(p*9.0 + vec2(t*0.12, -t*0.09));
+    etch = (etch - 0.5) * (0.06 + 0.10*rough);
+    col = max(softened + etch, vec3(0.0));
+  }
+
+  float v=smoothstep(1.28,0.28,length(p));
+  col*=v;
+
+  // tone map
+  col=max(col, vec3(0.0));
+  col=col/(1.0+col*0.92);
+
+  // feedback persistence
+  float fb=clamp(0.08+0.88*feedback,0.0,0.99);
+  fb=mix(fb, fb*0.52, smoothstep(0.35,0.9,gtrig));
+  col=mix(col, back, fb);
+
+  o=vec4(col,1.0);
+}`;
+
+const FS_PRESENT = `#version 300 es
+precision highp float;
+in vec2 vUv; out vec4 o;
+uniform sampler2D uTex;
+void main(){ o = texture(uTex, vUv); }`;
+
+function glApp(canvas){
+  const gl = createGL(canvas);
+  const prog = link(gl, VS, FS);
+  const present = link(gl, VS, FS_PRESENT);
+  const loc = (p, n) => gl.getUniformLocation(p, n);
+
+  const uRes = loc(prog, "uRes");
+  const uTime = loc(prog, "uTime");
+  const uBack = loc(prog, "uBack");
+  const uAudio = loc(prog, "uAudio");
+  const uOnset = loc(prog, "uOnset");
+  const uGate = loc(prog, "uGate");
+  const uParams = loc(prog, "uParams");
+  const uGlitch = loc(prog, "uGlitch");
+  const uMode = loc(prog, "uMode");
+  const pTex = loc(present, "uTex");
+
+  let W=0,H=0;
+  let texA=null, texB=null, fboA=null, fboB=null;
+  let flip=false;
+
+  function resize(scale=1){
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const w = Math.max(2, Math.floor(window.innerWidth * dpr * scale));
+    const h = Math.max(2, Math.floor(window.innerHeight * dpr * scale));
+    if (w===W && h===H) return;
+    W=w; H=h;
+    canvas.width=W; canvas.height=H;
+    gl.viewport(0,0,W,H);
+
+    const killT = (x)=>{ if(x) try{gl.deleteTexture(x)}catch{} };
+    const killF = (x)=>{ if(x) try{gl.deleteFramebuffer(x)}catch{} };
+    killT(texA); killT(texB); killF(fboA); killF(fboB);
+
+    texA=tex(gl,W,H); texB=tex(gl,W,H);
+    fboA=fbo(gl,texA); fboB=fbo(gl,texB);
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fboA);
+    gl.clearColor(0,0,0,1); gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fboB);
+    gl.clearColor(0,0,0,1); gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+
+  function frame(time, audio, params, glitch, mode){
+    const backTex = flip ? texA : texB;
+    const outFbo  = flip ? fboB : fboA;
+    const outTex  = flip ? texB : texA;
+
+    gl.useProgram(prog);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, outFbo);
+    gl.viewport(0,0,W,H);
+
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, backTex);
+    gl.uniform1i(uBack, 0);
+
+    gl.uniform2f(uRes, W, H);
+    gl.uniform1f(uTime, time);
+    gl.uniform4f(uAudio, audio.rms, audio.low, audio.mid, audio.high);
+    gl.uniform1f(uOnset, audio.onset);
+    gl.uniform1f(uGate, audio.gate);
+    gl.uniform4f(uParams, params.intensity, params.dispersion, params.noise, params.feedback);
+    gl.uniform1f(uGlitch, glitch);
+    gl.uniform1f(uMode, mode);
+
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+    gl.useProgram(present);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0,0,W,H);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, outTex);
+    gl.uniform1i(pTex, 0);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+    flip = !flip;
+    return outTex;
+  }
+
+  function presentTex(tex){
+    gl.useProgram(present);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0,0,W,H);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.uniform1i(pTex, 0);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+
+  return { resize, frame, presentTex };
+}
+
+/* ===============================
+   UI Wiring + robust activation
+================================ */
+const statusEl = document.getElementById("status");
+const hintEl = document.getElementById("hint");
+const canvas = document.getElementById("gl");
+
+const selSource = document.getElementById("source");
+const btnActivate = document.getElementById("btnActivate");
+const btnLoad = document.getElementById("btnLoad");
+const fileEl = document.getElementById("file");
+const btnStopSrc = document.getElementById("btnStopSrc");
+const btnFS = document.getElementById("btnFS");
+
+const btnMode = document.getElementById("btnMode");
+const btnHideUI = document.getElementById("btnHideUI");
+const btnShowUI = document.getElementById("btnShowUI");
+
+const transportEl = document.getElementById("transport");
+const btnPlay = document.getElementById("btnPlay");
+const seekEl = document.getElementById("seek");
+const timeLabel = document.getElementById("timeLabel");
+const loopEl = document.getElementById("loop");
+
+const mGate = document.getElementById("mGate");
+const mRms  = document.getElementById("mRms");
+
+const ui = {
+  micGain: document.getElementById("micGain"),
+  gateSens: document.getElementById("gateSens"),
+  intensity: document.getElementById("intensity"),
+  dispersion: document.getElementById("dispersion"),
+  noise: document.getElementById("noise"),
+  feedback: document.getElementById("feedback"),
+  glitch: document.getElementById("glitch"),
+  quality: document.getElementById("quality"),
+};
+
+const audio = new AudioSignals();
+
+let gl = null;
+try{
+  gl = glApp(canvas);
+}catch(e){
+  console.error(e);
+  statusEl.textContent = "WebGL2 error";
+  hintEl.innerHTML = `<span class="err">WebGL2 initialization failed.</span> Your system/browser cannot render this demo.<br/>` + hintEl.innerHTML;
+}
+
+function setStatus(s){ statusEl.textContent = s; }
+
+function syncModeLabel(){
+  if (!btnMode) return;
+  btnMode.textContent = visualMode ? "Mode: Frost" : "Mode: Prism";
+}
+
+function hideUI(){
+  const panel = document.getElementById("ui");
+  if (!panel) return;
+  panel.style.display = "none";
+  if (btnShowUI) btnShowUI.classList.remove("hide");
+}
+
+function showUI(){
+  const panel = document.getElementById("ui");
+  if (!panel) return;
+  panel.style.display = "";
+  if (btnShowUI) btnShowUI.classList.add("hide");
+}
+
+function toggleUI(){
+  const panel = document.getElementById("ui");
+  if (!panel) return;
+  if (panel.style.display === "none") showUI(); else hideUI();
+}
+
+function applySourceUI(){
+  const isFile = selSource.value === "file";
+  btnLoad.classList.toggle("hide", !isFile);
+  fileEl.classList.toggle("hide", !isFile);
+  // show transport only in file mode
+  if (transportEl) transportEl.classList.toggle("hide", !isFile);
+}
+applySourceUI();
+
+const qualityScale = (q) => q === "low" ? 0.65 : q === "high" ? 1.0 : 0.85;
+
+let lastRenderedTex = null;
+let visualMode = 0; // 0=Prism, 1=Frosted Prism
+let t0 = performance.now();
+let time = 0;
+
+function params(){
+  return {
+    intensity: parseFloat(ui.intensity.value),
+    dispersion: parseFloat(ui.dispersion.value),
+    noise: parseFloat(ui.noise.value),
+    feedback: parseFloat(ui.feedback.value),
+  };
+}
+function glitch(){ return parseFloat(ui.glitch.value); }
+
+function renderStaticFrame(){
+  if (!gl) return;
+  const fakeAudio = {rms:0.02, low:0.01, mid:0.02, high:0.02, onset:0.0, gate:0.0};
+  lastRenderedTex = gl.frame(0.0, fakeAudio, params(), glitch()*0.25, visualMode);
+}
+
+function resize(){
+  if (!gl) return;
+  gl.resize(qualityScale(ui.quality.value));
+  renderStaticFrame();
+}
+window.addEventListener("resize", resize);
+ui.quality.addEventListener("change", resize);
+resize();
+
+btnFS.addEventListener("click", async () => {
+  try{
+    if (!document.fullscreenElement) await document.documentElement.requestFullscreen();
+    else await document.exitFullscreen();
+  }catch{}
+});
+
+syncModeLabel();
+
+if (btnMode){
+  btnMode.addEventListener("click", () => {
+    visualMode = visualMode ? 0 : 1;
+    syncModeLabel();
+    // If currently frozen/silent, redraw a static frame in the new mode
+    if (!audio.ctx || audio.gate < 0.05) renderStaticFrame();
+  });
+}
+
+if (btnHideUI){
+  btnHideUI.addEventListener("click", () => {
+    hideUI();
+  });
+}
+if (btnShowUI){
+  btnShowUI.addEventListener("click", () => {
+    showUI();
+  });
+}
+
+// Hotkeys: M = mode, H = hide/show UI
+window.addEventListener("keydown", (e) => {
+  if (e.repeat) return;
+  if (e.key === "m" || e.key === "M"){
+    visualMode = visualMode ? 0 : 1;
+    syncModeLabel();
+    if (!audio.ctx || audio.gate < 0.05) renderStaticFrame();
+  }
+  if (e.key === "h" || e.key === "H"){
+    toggleUI();
+  }
+});
+
+async function showPermissionHint(){
+  try{
+    if (!navigator.permissions) return;
+    const st = await navigator.permissions.query({name:"microphone"});
+    const label = st.state === "granted" ? "granted" : (st.state === "denied" ? "denied" : "prompt");
+    const css = st.state === "granted" ? "ok" : (st.state === "denied" ? "err" : "warn");
+    hintEl.innerHTML = `<span class="${css}">Mic permission: ${label}</span><br/>` + hintEl.innerHTML;
+  }catch{}
+}
+
+await showPermissionHint();
+
+async function activateSource(){
+  applySourceUI();
+  try{
+    await audio.resume();
+
+    const kind = selSource.value;
+    if (kind === "mic"){
+      if (!window.isSecureContext){
+        setStatus("MIC blocked (not secure context)");
+        hintEl.innerHTML = `<span class="err">MIC requires https or http://localhost.</span><br/>` + hintEl.innerHTML;
+        return;
+      }
+      await audio.useMic(parseFloat(ui.micGain.value));
+      setStatus("mic live (monitor off)");
+    } else {
+      // file mode: if a file has been chosen before, restore it and keep playback state
+      await audio.stopAll();
+      if (audio.hasFile()){
+        await audio.useFile(audio.lastFile);
+        // sync loop setting
+        audio.setLoop(loopEl?.checked);
+        setStatus(audio._fileWasPaused ? "file ready (paused)" : "file playing");
+      } else {
+        setStatus("file mode (load)");
+      }
+    }
+  }catch(e){
+    console.error(e);
+    const msg = (e && (e.name || e.message)) ? `${e.name||"Error"}: ${e.message||""}` : "error";
+    setStatus(`activate failed`);
+    hintEl.innerHTML = `<span class="err">${msg}</span><br/>` + hintEl.innerHTML;
+  }
+}
+
+btnActivate.addEventListener("click", activateSource);
+
+selSource.addEventListener("change", () => {
+  applySourceUI();
+  // Don't auto-prompt mic; user clicks Activate to avoid surprises
+  setStatus("select source then Activate");
+  syncTransport();
+});
+
+btnLoad.addEventListener("click", async () => {
+  try{
+    await audio.resume(); // ensure context created before picking (some browsers are picky)
+  }catch{}
+  fileEl.click();
+});
+
+fileEl.addEventListener("change", async () => {
+  const f = fileEl.files?.[0];
+  if (!f) return;
+  try{
+    await audio.useFile(f);
+    audio.setLoop(loopEl?.checked);
+    setStatus(audio._fileWasPaused ? "file ready (paused)" : "file playing");
+  }catch(e){
+    console.error(e);
+    const msg = (e && (e.name || e.message)) ? `${e.name||"Error"}: ${e.message||""}` : "file error";
+    setStatus("file failed");
+    hintEl.innerHTML = `<span class="err">${msg}</span><br/>` + hintEl.innerHTML;
+  }
+});
+
+btnStopSrc.addEventListener("click", async () => {
+  try{
+    // If we were in file mode, stopping should pause & reset but keep lastFile so it can be played again.
+    if (audio.mode === "file" && audio.mediaEl){
+      audio.pause();
+      audio.seekTo(0);
+      setStatus("file stopped");
+    } else {
+      await audio.stopAll();
+      setStatus("stopped");
+    }
+  }catch{}
+});
+
+ui.micGain.addEventListener("input", () => audio.setMicGain(parseFloat(ui.micGain.value)));
+
+// Transport controls (FILE)
+function fmtTime(s){
+  if (!isFinite(s) || s < 0) s = 0;
+  const m = Math.floor(s / 60);
+  const ss = Math.floor(s % 60);
+  return `${String(m).padStart(2,"0")}:${String(ss).padStart(2,"0")}`;
+}
+function syncTransport(){
+  const isFileMode = (selSource.value === "file");
+  const ready = isFileMode && audio.isFileReady();
+  btnPlay.disabled = !isFileMode || (!audio.hasFile() && !ready);
+  seekEl.disabled = !ready || audio.duration() <= 0;
+
+  if (!ready){
+    seekEl.value = 0;
+    timeLabel.textContent = `00:00 / 00:00`;
+    btnPlay.textContent = "Play";
+    return;
+  }
+  const dur = audio.duration();
+  const ct = audio.currentTime();
+  const ratio = dur > 0 ? Math.round((ct / dur) * 1000) : 0;
+  if (!isSeeking) seekEl.value = String(Math.max(0, Math.min(1000, ratio)));
+  timeLabel.textContent = `${fmtTime(ct)} / ${fmtTime(dur)}`;
+  btnPlay.textContent = audio.isPlaying() ? "Pause" : "Play";
+}
+
+btnPlay.addEventListener("click", async () => {
+  try{
+    // ensure we are in file mode
+    if (selSource.value !== "file"){
+      selSource.value = "file";
+      applySourceUI();
+    }
+    await audio.togglePlay();
+    audio.setLoop(loopEl.checked);
+    setStatus(audio.isPlaying() ? "file playing" : "file paused");
+  }catch(e){
+    console.error(e);
+    setStatus("play failed");
+    hintEl.innerHTML = `<span class="err">${(e && (e.name||e.message)) ? (e.name||"Error") + ": " + (e.message||"") : "play error"}</span><br/>` + hintEl.innerHTML;
+  }
+});
+
+let isSeeking = false;
+seekEl.addEventListener("pointerdown", () => { isSeeking = true; });
+seekEl.addEventListener("pointerup", () => { isSeeking = false; });
+seekEl.addEventListener("input", () => {
+  if (!audio.isFileReady()) return;
+  const dur = audio.duration();
+  if (dur <= 0) return;
+  const ratio = parseFloat(seekEl.value) / 1000;
+  const t = ratio * dur;
+  timeLabel.textContent = `${fmtTime(t)} / ${fmtTime(dur)}`;
+});
+seekEl.addEventListener("change", () => {
+  if (!audio.isFileReady()) return;
+  const dur = audio.duration();
+  if (dur <= 0) return;
+  const ratio = parseFloat(seekEl.value) / 1000;
+  audio.seekTo(ratio * dur);
+});
+
+loopEl.addEventListener("change", () => {
+  audio.setLoop(loopEl.checked);
+});
+["gateSens","intensity","dispersion","noise","feedback","glitch"].forEach(id => {
+  document.getElementById(id).addEventListener("input", () => {
+    if (!audio.ctx || audio.gate < 0.05) renderStaticFrame();
+  });
+});
+
+function loop(){
+  requestAnimationFrame(loop);
+
+  // Update signals (if audio enabled)
+  audio.update(parseFloat(ui.gateSens.value));
+
+  // Transport UI refresh
+  syncTransport();
+
+  // meters
+  mGate.style.width = `${Math.round((audio.gate||0)*100)}%`;
+  mRms.style.width  = `${Math.round(Math.min(1, (audio.rms||0)*12)*100)}%`;
+
+  if (!gl){
+    return;
+  }
+
+  // If no audio running: keep static
+  if (!audio.ctx || audio.mode === "none"){
+    if (lastRenderedTex) gl.presentTex(lastRenderedTex);
+    else renderStaticFrame();
+    if (statusEl.textContent === "idle") setStatus("select source then Activate");
+    return;
+  }
+
+  // Silence: freeze motion
+  if (audio.gate < 0.05){
+    if (lastRenderedTex) gl.presentTex(lastRenderedTex);
+    else renderStaticFrame();
+    // keep status but don't spam
+    return;
+  }
+
+  // advance time only while gate open
+  const now = performance.now();
+  time = (now - t0) / 1000;
+
+  lastRenderedTex = gl.frame(time, audio, params(), glitch(), visualMode);
+}
+loop();
+</script>
+</body>
+</html>
